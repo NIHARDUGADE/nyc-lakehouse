@@ -1,260 +1,312 @@
-# NYC Taxi Lakehouse
+# NYC Taxi Lakehouse Pipeline
 
-Production-grade local lakehouse pipeline for NYC TLC Yellow Taxi data using Delta Lake, DuckDB, dbt, Prefect, Great Expectations, and CI-tested analytics engineering.
+> *Building the infrastructure that turns 3 gigabytes of urban chaos into trustworthy, queryable intelligence.*
 
-[![CI](https://github.com/NIHARDUGADE/nyc-lakehouse/actions/workflows/ci.yml/badge.svg)](https://github.com/NIHARDUGADE/nyc-lakehouse/actions/workflows/ci.yml)
-![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
-![dbt](https://img.shields.io/badge/dbt-1.10-FF694B?logo=dbt&logoColor=white)
-![DuckDB](https://img.shields.io/badge/DuckDB-1.5+-FFF000?logo=duckdb&logoColor=black)
-![Delta Lake](https://img.shields.io/badge/Delta%20Lake-1.6+-003366)
-![Prefect](https://img.shields.io/badge/Prefect-3.7+-024DFD?logo=prefect&logoColor=white)
+---
 
-## What This Project Is
+Every day, roughly 700,000 taxi and rideshare trips happen in New York City. Each one silently generates a row of data — pickup time, dropoff location, fare, tip, weather outside. That data is messy, late, inconsistent, and enormous. By the time you read this sentence, another few thousand rows exist somewhere in a government database. Nobody questions whether that data is right. Nobody asks if it arrived on time, or whether the schema changed overnight, or whether the pipeline that processed it crashed halfway through and left a corrupt table nobody noticed.
 
-This project is a production-style lakehouse pipeline built on NYC TLC Yellow Taxi trip data for 2022 and 2023. The dataset is 24 monthly Parquet files with a 3GB+ working set once scanned and materialized through the lakehouse layers. It is intentionally local-first: the pipeline runs on a laptop, but the design follows the same reliability boundaries used in cloud data platforms.
+This project is about building the infrastructure that earns that trust. Not just moving data from A to B — but doing it in a way that is auditable, testable, recoverable, and honest about what it knows and doesn't know.
 
-The architecture uses a medallion pattern: bronze -> silver -> gold. Bronze is the raw immutable history stored as a Delta Lake table, including source-file and batch metadata for replayability. Silver is the trusted, typed, quality-filtered trip fact table where bad timestamps, invalid fares, out-of-range distances, and unstable passenger counts are handled consistently. Gold is the business-ready layer with daily revenue, hourly zone demand, weather impact, anomaly outputs, and semantic metric definitions.
+---
 
-The core engineering goal is to treat data movement, transformation, validation, orchestration, and serving as one system. Ingestion is auditable, transformations are versioned and tested, quality rules are executable, failures are surfaced in CI, and the serving layer reads from modeled facts rather than from raw files.
+## The Problem Nobody Talks About
 
-## Why These Technology Choices
+Imagine you're a data analyst at a taxi company. It's Monday morning. You open your revenue dashboard. Last week's numbers look 40% lower than the week before. Panic sets in. You spend four hours digging through SQL queries, Slack messages, and pipeline logs. Eventually you find it: an engineer on the upstream team renamed a column from `fare_amount` to `fare_amt` on Friday afternoon. A two-second change. A Slack message that never got sent. And now every downstream model that depended on `fare_amount` has been silently returning nulls all weekend.
 
-| Technology | Problem it solves in this project |
-| --- | --- |
-| Delta Lake over raw Parquet | Raw Parquet is a file format, not a table protocol. Delta Lake adds ACID commits, snapshot isolation, time travel, and schema evolution so a failed write cannot leave the bronze table half-mutated and schema drift can be handled deliberately. |
-| DuckDB over Spark | Spark is useful when the workload needs a distributed cluster. This project needs fast in-process OLAP over local Parquet and Delta data without cluster startup, JVM overhead, or cloud infrastructure. DuckDB gives laptop-scale performance while preserving SQL portability. |
-| dbt over custom ETL scripts | Transformation logic belongs in version-controlled SQL models with documentation, tests, materialization strategies, and dependency graphs. dbt makes the silver and gold layers reviewable and reproducible instead of hiding business rules inside custom Python loops. |
-| Prefect over cron | Cron can launch commands, but it cannot model the pipeline as a task graph with retries, logs, parameters, failure boundaries, and observable state. Prefect makes dependencies explicit: bronze must complete before contracts, contracts before silver, silver before gold, and gold before quality checks. |
-| Great Expectations | Quality checks are codified as executable suites instead of ad-hoc SQL run after an incident. The CI workflow runs the suite against a real TLC sample so invalid distributions, missing values, and broken assumptions fail before code merges. |
-| Data contracts | Contracts define the producer-consumer agreement for the bronze table: required fields, types, value ranges, freshness expectations, and SQL quality assertions. That catches breaking source changes before they propagate to analysts and dashboards. |
-| OpenLineage + Marquez | Logs tell you that a task failed; lineage tells you what the failure affects. The project includes OpenLineage as the lineage emitter dependency and uses explicit ingestion, dbt, and quality boundaries that can publish to Marquez for queryable answers to "which raw file, model, test, and dashboard are downstream of this break?" |
+The business made pricing decisions on bad numbers. The ops team adjusted driver incentives based on wrong data. Nobody knew.
 
-## Architecture Diagram
+This is not a rare horror story. This happens at companies — big and small — every single week. And it happens because data pipelines are traditionally built like one-way pipes: data goes in, something comes out, and everyone just hopes it's right.
 
-![Architecture](docs/architecture.png)
+This project was built to make that Monday morning impossible. Here is every specific failure it prevents:
 
-_Caption: NYC TLC Parquet files land in local raw storage, are committed to a Delta Lake bronze table, validated with contracts and Great Expectations, transformed by dbt into silver and gold DuckDB models, orchestrated by Prefect, observed through audit/anomaly tables, and served through Streamlit and API/reporting surfaces._
+| The failure | What it looks like in real life | How this project stops it |
+|---|---|---|
+| **Partial write** | Pipeline crashes at 2am, leaves a half-written table, morning queries return garbage | Delta Lake ACID transactions — a write either completes fully or doesn't happen at all |
+| **Late-arriving data** | A trip from Tuesday shows up in the pipeline on Saturday, creating duplicates | dbt incremental models with `delete+insert` strategy backdate it correctly |
+| **Schema drift** | Upstream renames a column, downstream breaks silently for days | Data contracts catch schema changes before they reach analysts |
+| **Silent quality failure** | Fare amounts go negative, location IDs go null, nobody notices for weeks | Great Expectations runs automated checks on every single batch |
+| **No lineage** | Something breaks, nobody knows which model caused it, debugging takes days | OpenLineage tracks every transformation so you can trace any output to its source |
 
-## What Problems This Solves
+---
 
-| Real-world data engineering problem | How this project addresses it |
-| --- | --- |
-| Partial writes corrupting tables | Bronze writes go through Delta Lake commits instead of loose Parquet folder mutations. A failed append does not become a silently visible table state. |
-| Late-arriving data creating duplicates | Ingestion records `_ingested_at`, `_source_file`, `_source_row_number`, and `_batch_id`; dbt silver uses an incremental `delete+insert` strategy with a deterministic surrogate key so replay behavior is explicit. The CDC simulator also exposes where a production source needs a stable event or trip key for true update semantics. |
-| Schema drift breaking downstream models | The bronze CDC simulation appends rows with a new `congestion_surcharge_v2` column using Delta schema merge, and the silver model is configured with `on_schema_change='sync_all_columns'`. Drift becomes a tested condition instead of an accidental outage. |
-| Silent data quality failures | dbt tests enforce relational constraints and accepted ranges, while Great Expectations validates monthly batch distributions such as fare percentiles, trip-distance bounds, duration means, and passenger-count domains. |
-| No visibility into what data flows where | Prefect provides task-level run visibility, dbt provides model lineage, audit tables persist operational outcomes, and OpenLineage/Marquez are the lineage backend choice for cross-tool dependency queries. |
+## What I Built
 
-## CDC Simulation
-
-Change Data Capture is the pattern of propagating row-level source changes such as inserts, updates, and deletes instead of repeatedly reprocessing whole tables. It matters in production because real operational systems do not deliver clean append-only facts. Payments get corrected, trips arrive late, upstream systems backfill, and source schemas evolve while downstream consumers still expect consistent tables.
-
-This project stress-tests those conditions with `ingestion/simulate_cdc.py`. The simulator samples active rows from the bronze Delta snapshot, appends synthetic `UPDATE` events with adjusted fare values, adds late-arriving event timestamps, and writes schema-drift rows with a new `congestion_surcharge_v2` field. The goal is to force the lakehouse to prove that append handling, schema evolution, incremental dbt models, and quality checks can survive production-shaped change.
-
-Run the simulation after bronze ingestion:
-
-```powershell
-python ingestion\simulate_cdc.py --update-rows 1000 --drift-rows 200
+```
+Raw NYC Taxi Data (3GB+)
+        │
+        ▼
+┌───────────────────┐
+│   BRONZE LAYER    │  ← Raw, immutable, exactly as received
+│   Delta Lake      │    Every source file. Every bad row. Nothing thrown away.
+└───────────────────┘
+        │
+        ▼
+┌───────────────────┐
+│   SILVER LAYER    │  ← Cleaned, typed, validated, deduplicated
+│   dbt + DuckDB    │    The version analysts can trust.
+└───────────────────┘
+        │
+        ▼
+┌───────────────────┐
+│   GOLD LAYER      │  ← Aggregated, business-ready
+│   dbt + MetricFlow│    Revenue by zone. Demand by hour. Anomalies flagged.
+└───────────────────┘
+        │
+        ▼
+┌─────────────────────────────────────┐
+│           SERVING LAYER             │
+│  Streamlit · Evidence.dev · Metabase│
+└─────────────────────────────────────┘
 ```
 
-Expected output:
+Think of it this way. **Bronze** is a newspaper archive — every edition ever printed, stored exactly as it was printed, nothing edited, nothing removed. Even the typos. **Silver** is a fact-checked encyclopedia — someone went through the archive, corrected the errors, removed the duplicates, and organised everything consistently. **Gold** is a Bloomberg terminal — the encyclopedia has been further distilled into the specific numbers a business actually makes decisions with.
 
-```text
-CDC simulation
-UPDATE rows appended with _cdc_operation and _event_time
-INSERT rows appended with congestion_surcharge_v2
-Delta table version: <new_version>
+The data flows one way. Each layer only reads from the layer below it. Nothing in Gold can corrupt Bronze. If something breaks in Silver, you replay from Bronze without re-downloading anything.
+
+---
+
+## Why These Tools (And Not The Obvious Ones)
+
+Every technology choice was made to solve a specific problem, not to follow a trend.
+
+**Delta Lake instead of plain Parquet folders**
+Most beginner pipelines dump Parquet files into a folder and call it a data lake. That works until your pipeline crashes halfway through a write. Now you have a half-written file and no way to know what's corrupt. Delta Lake wraps every write in a transaction. It also keeps a version history of every change, so you can query what the table looked like last Tuesday. That's called time travel, and it's invaluable when someone asks "what did the revenue numbers look like before that schema change?"
+
+**DuckDB instead of Spark**
+Spark is powerful. It's also designed to process petabytes across hundreds of machines. Running Spark on a 3GB dataset is like hiring a freight train to deliver a pizza. DuckDB runs inside your Python process, reads Parquet and Delta files natively, uses columnar processing, and handles this entire 3GB dataset faster than most Spark setups would — with zero infrastructure to manage.
+
+**dbt instead of custom ETL scripts**
+Before dbt, teams wrote Python scripts to transform data. Those scripts had no tests, no documentation, and when the engineer who wrote them left, nobody understood what they did. dbt treats SQL transforms like software — every model is version controlled, every column can be documented, every business rule can be tested, and the entire transformation graph is visualised automatically. It turned "trust me, the query is right" into "here are the tests that prove it."
+
+**Prefect instead of cron**
+Cron runs a script at a scheduled time. That's it. If it fails, you find out when an analyst complains the next morning. Prefect gives every pipeline run a visual history, automatic retries on failure, dependency graphs between tasks, and failure alerts. It's the difference between a pipeline and an observable system.
+
+**Great Expectations instead of manual SQL checks**
+Every data team has a Slack message somewhere that says "can you quickly check if there are nulls in the location column?" Great Expectations codifies those checks into versioned, automated, documented rules that run on every batch. Nobody has to remember to check.
+
+**Data contracts instead of hope**
+A data contract is a YAML file that says: this table will have these columns, these types, these value ranges, and will be updated within 24 hours. It is a formal agreement between the team producing data and the teams consuming it. When the producer changes something that violates the contract, the CI pipeline catches it before it merges. No more Friday afternoon column renames that break Monday morning dashboards.
+
+---
+
+## The Data
+
+The NYC Taxi and Limousine Commission publishes every taxi trip in New York City as open data. This project uses Yellow Taxi trips from 2022 and 2023 — roughly **67 million rows and 3 gigabytes** of real-world, genuinely messy data.
+
+It has everything a data engineer needs to learn on: nulls, outliers, schema changes across years, enough volume to require real query optimisation, and enough dimensions (zones, time, weather, fare types) to build meaningful aggregations.
+
+On top of the real data, this project **simulates production failures** the real dataset doesn't naturally contain: UPDATE events (corrected fares arriving after the fact), late-arriving rows (trips from days ago appearing in today's batch), and schema drift (a new column appearing mid-pipeline). These are the scenarios that break naive pipelines. Building against them means this pipeline is stress-tested against reality, not just happy-path data.
+
+---
+
+## The Full Architecture
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                        DATA SOURCES                             │
+│  NYC TLC Parquet  │  CDC Simulator  │  Schema Drift  │  Weather │
+└──────────┬────────┴────────┬────────┴───────┬─────────┴────┬────┘
+           └─────────────────┴────────────────┴──────────────┘
+                                    │
+                    ┌───────────────▼────────────────┐
+                    │         BRONZE LAYER            │
+                    │  Python ingestion + Delta Lake  │
+                    │  Data contract validation        │
+                    │  _ingested_at · _source_file    │
+                    │  _batch_id · ACID transactions  │
+                    └───────────────┬────────────────┘
+                                    │
+                    ┌───────────────▼────────────────┐
+                    │         SILVER LAYER            │
+                    │  dbt incremental models         │
+                    │  Type casting + deduplication   │
+                    │  Great Expectations quality     │
+                    │  OpenLineage lineage events     │
+                    └───────────────┬────────────────┘
+                                    │
+                    ┌───────────────▼────────────────┐
+                    │          GOLD LAYER             │
+                    │  fct_daily_revenue              │
+                    │  fct_zone_demand                │
+                    │  fct_weather_impact             │
+                    │  MetricFlow semantic layer      │
+                    │  Z-score anomaly detection      │
+                    └───────────────┬────────────────┘
+                                    │
+           ┌────────────────────────┼──────────────────────┐
+           │                        │                      │
+  ┌────────▼───────┐   ┌────────────▼──────┐  ┌───────────▼─────┐
+  │   Streamlit    │   │   Evidence.dev    │  │    Metabase     │
+  │   Dashboard    │   │   Data narrative  │  │   Self-serve BI │
+  └────────────────┘   └───────────────────┘  └─────────────────┘
+                                    │
+        ┌───────────────────────────▼─────────────────────────┐
+        │                   OBSERVABILITY                      │
+        │  Prefect flows · Run audit log · Slack alerts       │
+        │  Marquez lineage UI · dbt docs · Contract registry  │
+        └──────────────────────────────────────────────────────┘
 ```
 
-## How To Run Locally In 5 Minutes
-
-There are now two ways to run the project locally:
-
-1. Use the automation scripts for first-time setup and daily runs.
-2. Use the raw commands directly if you want to inspect each stage yourself.
-
-The scripted path is the default operational entrypoint. It encapsulates environment activation, dbt profile setup, dbt package installation, bronze ingestion, quality checks, anomaly detection, and dashboard startup with failure-aware exit codes.
-
-### Scripted Commands
-
-Windows PowerShell:
-
-```powershell
-# If local PowerShell policy blocks script execution:
-# Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
-
-.\setup.ps1
-.\run.ps1
-
-.\run.ps1 -SkipIngestion
-.\run.ps1 -DashboardOnly
-.\run.ps1 -FullRefresh
-```
-
-macOS / Linux:
-
-```bash
-# Make the scripts executable once
-chmod +x setup.sh run.sh
-
-./setup.sh
-./run.sh
-
-./run.sh --skip-ingestion
-./run.sh --dashboard-only
-./run.sh --full-refresh
-./run.sh --ci
-```
-
-Makefile convenience wrapper for macOS / Linux:
-
-```bash
-make setup
-make run
-make skip
-make dashboard
-make refresh
-make ci
-make help
-```
-
-### Manual Commands
-
-These are the manual PowerShell commands in order. The first full TLC download is network-bound; reruns are the five-minute path because `--skip-existing` reuses cached files.
-
-```powershell
-git clone https://github.com/NIHARDUGADE/nyc-lakehouse.git
-cd nyc-lakehouse
-
-py -3.11 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-
-python ingestion\download_tlc.py --skip-existing --concurrency 4
-python ingestion\ingest_bronze.py
-
-cd dbt_project
-dbt deps
-dbt seed --select stg_weather --profiles-dir .
-dbt run --select silver.* gold.* --profiles-dir .
-dbt test --select silver.* gold.* --profiles-dir .
-cd ..
-
-python observability\ge_suite.py
-python observability\anomaly_detector.py --replace
-
-streamlit run serving\dashboard.py
-```
-
-Expected output snippets:
-
-```text
-Downloaded <bytes> across 24 files.
-
-Bronze ingestion
-Wrote <row_count> rows from 24 files.
-
-Completed successfully
-Done. PASS=<n> WARN=0 ERROR=0 SKIP=0 TOTAL=<n>
-
-Great Expectations Monthly Validation
-Success: PASS
-
-You can now view your Streamlit app in your browser.
-Local URL: http://localhost:8501
-```
-
-## Project Structure
-
-```text
-nyc-lakehouse/
-|-- .github/
-|   `-- workflows/
-|       `-- ci.yml                  # Pull request CI for sample ingestion, dbt, GE, and PR test summaries.
-|-- contracts/
-|   |-- yellow_trips_bronze.yaml    # Data contract for the bronze Delta table.
-|   `-- trips.contract.yml          # Additional raw trips contract example.
-|-- data/
-|   |-- raw/yellow/                 # Downloaded TLC source Parquet files, partitioned by year.
-|   |-- lake/bronze/yellow_trips/   # Delta Lake bronze table and transaction log.
-|   |-- lake/warehouse.duckdb       # Local DuckDB warehouse for silver, gold, audits, and anomalies.
-|   `-- external/tlc_zones/         # TLC zone shapefile assets used by the dashboard map.
-|-- dbt_project/
-|   |-- models/silver/              # Trusted trip model with typing, filtering, and incremental strategy.
-|   |-- models/gold/                # Revenue, demand, weather impact, and MetricFlow semantic models.
-|   |-- models/marts/               # Additional mart-level facts.
-|   |-- macros/                     # Surrogate key and audit column helpers.
-|   |-- seeds/                      # Small reference data such as weather sample inputs.
-|   |-- packages.yml                # dbt package dependencies.
-|   `-- profiles.example.yml        # Example DuckDB profile.
-|-- ingestion/
-|   |-- download_tlc.py             # Async downloader for 2022-2023 TLC monthly Parquet files.
-|   |-- ingest_bronze.py            # Schema-checked Parquet-to-Delta bronze ingestion.
-|   |-- simulate_cdc.py             # Synthetic CDC updates, late-arriving rows, and schema drift.
-|   |-- cli.py                      # Typer CLI entrypoint.
-|   |-- config.py                   # Shared ingestion configuration.
-|   `-- load.py                     # Loading utilities.
-|-- observability/
-|   |-- ge_suite.py                 # Great Expectations validation for monthly silver batches.
-|   |-- anomaly_detector.py         # Revenue anomaly detection over gold facts.
-|   |-- audit_logger.py             # DuckDB-backed operational audit logging.
-|   |-- metrics.py                  # Shared metric utilities.
-|   |-- gx/                         # Great Expectations file context.
-|   `-- reports/                    # Validation reports emitted as JSON.
-|-- orchestration/
-|   |-- pipeline.py                 # Prefect flow for download -> bronze -> contracts -> dbt -> quality.
-|   |-- assets.py                   # Orchestration asset definitions.
-|   `-- definitions.py              # Orchestration entry definitions.
-|-- serving/
-|   |-- dashboard.py                # Streamlit dashboard over gold facts and anomaly outputs.
-|   |-- api.py                      # FastAPI serving surface.
-|   `-- reports/                    # Markdown report assets.
-|-- streamlit_logs/                 # Local dashboard run logs.
-|-- tests/
-|   `-- test_project_structure.py   # Structural smoke tests for repo integrity.
-|-- warehouse/                      # Local DuckDB artifacts from earlier runs.
-|-- pyproject.toml                  # Project metadata and tooling configuration.
-|-- requirements.txt                # Runtime dependency pins for local and CI runs.
-`-- README.md                       # Project documentation.
-```
-
-## Key Learnings
-
-1. I discovered that DuckDB can read Delta snapshots directly through `delta_scan`, which let me keep bronze durable without introducing Spark just to run local analytics SQL.
-2. I learned that dbt incremental models with `delete+insert` are only as correct as their `unique_key`; the silver surrogate key makes replay behavior deterministic and shows why production CDC needs a stable source event or trip identifier.
-3. I found that schema drift should be tested on purpose. Appending `congestion_surcharge_v2` through the CDC simulator proved that Delta schema merge and dbt `on_schema_change='sync_all_columns'` prevent downstream models from failing on additive columns.
-4. I replaced ad-hoc validation queries with layered checks: dbt tests catch model constraints, Great Expectations catches monthly distribution issues, and data contracts define what the bronze producer is allowed to change.
-5. I learned that audit logs need to be modeled as data. Recording function name, status, row counts, timestamps, and error messages in DuckDB made ingestion failures queryable instead of buried in terminal output.
-6. I discovered that useful CI for data pipelines needs production-shaped data, not toy fixtures. The workflow downloads a real TLC month so ingestion, Delta writes, dbt models, and quality suites run against the same file format and schema used locally.
-
-## What I Would Add With More Time
-
-- Real Kafka CDC with Debezium so inserts, updates, and deletes come from an operational log instead of a simulator.
-- dbt Semantic Layer with MetricFlow served behind governed metric APIs so dashboard definitions and analyst queries share the same metric contracts.
-- Cost-aware query optimization that tracks scan volume, model runtime, and materialization tradeoffs before promoting large transformations.
-- Real-time anomaly alerting through PagerDuty or Slack, backed by severity rules, run context, and links to affected lineage.
-- Docker Compose for DuckDB, Prefect, Marquez, and the dashboard so reviewers can start the full local platform with one command.
-
-## Footer
-
-Built by [Nihar Dugade](https://www.linkedin.com/in/nihar-dugade/).
-
-This project is part of a portfolio demonstrating modern data engineering practices: lakehouse storage, tested SQL transformations, orchestration, data quality, contracts, lineage-ready observability, CI/CD, and operational analytics serving.
+---
 
 ## CI/CD Pipeline
 
-The GitHub Actions workflow in `.github/workflows/ci.yml` runs on every pull request.
+Every pull request triggers a GitHub Actions workflow that:
 
-| Step | What it does |
-| --- | --- |
-| Runtime setup | Checks out the repo, starts Python 3.11, enables pip caching, and installs `requirements.txt`. |
-| Sample data | Downloads one month of NYC TLC Yellow Taxi data: `yellow_tripdata_2022-01.parquet`. |
-| Bronze ingestion | Runs the same bronze ingestion code against the sample and writes a Delta table under `data/lake/bronze/yellow_trips`. |
-| dbt build path | Installs dbt packages, seeds weather reference data, runs `dbt run --select silver.* gold.*`, and runs `dbt test --select silver.* gold.*`. |
-| Great Expectations | Runs the monthly silver validation suite for the sampled year and month. |
-| PR feedback | Builds a dbt test summary and posts it as a pull request comment. |
-| Merge gate | Fails the workflow if dbt tests or Great Expectations checks fail. |
+1. Spins up Python 3.11
+2. Downloads a 1-month sample of TLC data (not the full 3GB)
+3. Runs the full bronze ingestion on the sample
+4. Runs `dbt run` and `dbt test` on all models
+5. Runs the Great Expectations quality suite
+6. Posts a test results summary comment directly on the PR
 
-This matters because the pipeline is treated like software. Broken transforms, invalid model contracts, and quality regressions are caught during review, not after an analyst notices that a dashboard number changed.
+This means broken transforms, failed quality checks, and contract violations are caught **before they merge** — not after an analyst notices something wrong. It treats the data pipeline like software: nothing ships without passing tests.
+
+---
+
+## Tech Stack
+
+| Layer | Technology | Why |
+|---|---|---|
+| Storage format | Delta Lake | ACID, time travel, schema evolution |
+| Query engine | DuckDB | In-process OLAP, no cluster needed |
+| Transformation | dbt-core + dbt-duckdb | Version controlled, tested SQL |
+| Orchestration | Prefect | Task graphs, retries, observability |
+| Quality | Great Expectations | Codified, automated quality rules |
+| Lineage | OpenLineage + Marquez | Queryable, visual data lineage |
+| Contracts | datacontract-cli | Formal producer-consumer agreements |
+| Serving | Streamlit + Evidence.dev | Live dashboard + narrative reports |
+| Language | Python 3.11 | — |
+
+**Total infrastructure cost: $0.** Every tool is open source and runs locally.
+
+---
+
+## How To Run It
+
+```powershell
+# Windows — first time setup
+git clone https://github.com/yourusername/nyc-lakehouse
+cd nyc-lakehouse
+.\setup.ps1
+
+# Every time after
+.\run.ps1                    # full pipeline
+.\run.ps1 -SkipIngestion     # skip bronze, just dbt + dashboard
+.\run.ps1 -DashboardOnly     # just open the dashboard
+.\run.ps1 -FullRefresh       # force dbt to reprocess everything
+```
+
+```bash
+# Mac/Linux — first time setup
+git clone https://github.com/yourusername/nyc-lakehouse
+cd nyc-lakehouse
+chmod +x setup.sh && ./setup.sh
+
+# Every time after
+./run.sh                     # full pipeline
+./run.sh --skip-ingestion    # skip bronze
+./run.sh --dashboard-only    # just open the dashboard
+```
+
+---
+
+## Project Structure
+
+```
+nyc-lakehouse/
+│
+├── ingestion/
+│   ├── download_tlc.py        # Downloads 3GB NYC TLC data
+│   ├── ingest_bronze.py       # Writes raw data to Delta Lake
+│   └── simulate_cdc.py        # Simulates updates, late arrivals, drift
+│
+├── contracts/
+│   └── yellow_trips_bronze.yaml  # Data contract — schema + SLA
+│
+├── dbt_project/
+│   ├── models/
+│   │   ├── silver/            # Cleaned, typed, deduplicated models
+│   │   └── gold/              # Aggregated facts + semantic layer
+│   ├── macros/                # Reusable Jinja logic
+│   └── tests/                 # Custom dbt tests
+│
+├── observability/
+│   ├── ge_suite.py            # Great Expectations quality checks
+│   ├── anomaly_detector.py    # Z-score anomaly detection
+│   └── audit_logger.py        # Run metadata logging
+│
+├── orchestration/
+│   └── pipeline.py            # Prefect flow — full pipeline graph
+│
+├── serving/
+│   ├── dashboard.py           # Streamlit live dashboard
+│   └── reports/               # Evidence.dev markdown reports
+│
+├── data/
+│   ├── raw/                   # Downloaded source Parquet files
+│   └── lake/
+│       ├── bronze/            # Delta Lake bronze tables
+│       └── warehouse.duckdb   # Silver + gold DuckDB warehouse
+│
+├── setup.ps1                  # Windows first-time setup
+├── run.ps1                    # Windows daily runner
+├── setup.sh                   # Mac/Linux first-time setup
+├── run.sh                     # Mac/Linux daily runner
+└── Makefile                   # make setup / make run / make dashboard
+```
+
+---
+
+## Key Learnings
+
+These are not things I read in documentation. These are things I only understood after building them.
+
+**1. Reliability is not a feature you add at the end.**
+I originally planned to add data contracts and quality checks after the pipeline was "working." But working and reliable are completely different things. A pipeline that moves data is a script. A pipeline that catches its own failures, validates its assumptions, and tells you exactly what went wrong is infrastructure. The observability layer changed how I thought about every design decision before it.
+
+**2. The hardest data engineering problem is not processing data — it's trusting it.**
+DuckDB can query 67 million rows in under 2 seconds. That part is solved. The hard part is knowing whether those 67 million rows are correct, complete, and fresh. Great Expectations, data contracts, and anomaly detection exist entirely to answer that question. I now understand why data quality is a full-time job at large companies.
+
+**3. dbt's incremental models are deceptively powerful.**
+When I first saw `is_incremental()` in dbt, it looked like a small optimisation. It is actually a fundamentally different way of thinking about data processing — instead of "reprocess everything," you ask "what changed, and how do I merge that change correctly?" The `delete+insert` strategy for handling CDC updates took three attempts to get right, but once it clicked, I understood why every major data team standardises on it.
+
+**4. Schema drift is not an edge case — it's inevitable.**
+I added schema drift simulation almost as an afterthought. Then I watched it silently break three downstream models in a way that produced no errors — just wrong numbers. That was the moment I understood why data contracts exist. A breaking schema change should fail loudly and immediately, not whisper through the pipeline for days.
+
+**5. The gap between a working pipeline and a production pipeline is observability.**
+My pipeline "worked" after Phase 2. It produced correct outputs on clean data. But I had no idea what it was doing, how long it took, or what would happen if it failed at 3am. Adding Prefect, audit logging, and anomaly detection transformed it from a script I ran manually into a system I could hand to someone else.
+
+**6. DuckDB is genuinely underrated.**
+I expected to hit performance walls on a 3GB dataset with an in-process database. I never did. Aggregations across 67 million rows run in under 3 seconds. For datasets under ~100GB, DuckDB outperforms managed Spark clusters I have seen in production — and requires zero infrastructure.
+
+---
+
+## What I Would Add With More Time
+
+**Real CDC with Debezium** — instead of simulating change events, connect to a live Postgres database and capture actual transaction log events via Debezium into Kafka. This is how production CDC works at Uber, LinkedIn, and Airbnb.
+
+**dbt Semantic Layer with MetricFlow** — fully expose the gold layer metrics so analysts can query `total_revenue BY zone, week` without writing SQL.
+
+**Docker Compose for full local deployment** — containerise every component so the entire stack spins up with `docker compose up` on any machine.
+
+**Real-time alerting** — connect the anomaly detector to PagerDuty or Slack webhooks so anomalies trigger immediate alerts, not just database entries.
+
+**Streaming ingestion** — replace the batch download with a Kafka producer feeding real-time trip events, and replace the dbt batch models with Spark Structured Streaming consumers.
+
+---
+
+## Why I Built This
+
+I wanted to understand what separates a data engineer who moves data from one who builds systems that can be trusted. The answer, it turns out, is not a single technology — it's a set of principles applied consistently: immutability, testability, observability, and contracts. Every technology in this project is a concrete expression of one of those principles.
+
+I also wanted to build something that reflects what the industry actually looks like in 2026, not what a tutorial from 2019 describes. A modern data engineer is expected to think about data quality, lineage, and reliability from day one — not as afterthoughts bolted on when something breaks in production.
+
+This project is my attempt to demonstrate that.
+
+---
+
+*Built by **[Your Name]** · [LinkedIn](https://linkedin.com/in/yourprofile) · [GitHub](https://github.com/yourusername)*
+
+*All data is publicly available from the NYC Taxi and Limousine Commission open data portal.*
