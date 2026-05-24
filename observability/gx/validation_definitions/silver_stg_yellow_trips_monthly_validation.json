@@ -1,0 +1,22 @@
+{
+  "data": {
+    "asset": {
+      "id": "68a8f07d-23e8-4e64-a4f3-1a4c73d53b18",
+      "name": "silver_stg_yellow_trips_monthly"
+    },
+    "batch_definition": {
+      "id": "e1ad1bbd-49dd-4a48-981a-28cc6c98d6e1",
+      "name": "monthly_dataframe"
+    },
+    "datasource": {
+      "id": "bbf65c70-e6f5-483b-80ba-57dda47872f5",
+      "name": "duckdb_monthly_pandas"
+    }
+  },
+  "id": "cc6cd507-844f-4c65-b63d-dd1d961880b0",
+  "name": "silver_stg_yellow_trips_monthly_validation",
+  "suite": {
+    "id": "dcb50685-06e9-4ed4-84ce-a6e99fdaa0b4",
+    "name": "silver_stg_yellow_trips_suite"
+  }
+}

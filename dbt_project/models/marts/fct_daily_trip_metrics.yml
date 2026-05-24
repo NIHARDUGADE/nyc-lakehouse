@@ -1,0 +1,16 @@
+version: 2
+
+models:
+  - name: fct_daily_trip_metrics
+    description: Daily aggregate trip metrics for downstream reporting.
+    columns:
+      - name: service_date
+        tests:
+          - not_null
+          - unique
+      - name: trip_count
+        tests:
+          - not_null
+      - name: total_amount
+        tests:
+          - not_null

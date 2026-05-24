@@ -1,0 +1,134 @@
+version: 2
+
+models:
+  - name: stg_yellow_trips
+    description: >
+      Silver-layer Yellow Taxi trip records read from the bronze Delta table.
+      This model enforces timestamp validity, fare bounds, trip duration quality
+      rules, and standardizes missing passenger counts for downstream analytics.
+    columns:
+      - name: yellow_trip_surrogate_key
+        description: >
+          Stable row identifier generated from _source_file, _source_row_number,
+          and row_hash. This is used as the model-level uniqueness check for
+          silver records, including exact duplicate trip rows in a source file.
+        tests:
+          - not_null
+          - unique
+
+      - name: row_hash
+        description: >
+          MD5 hash of the normalized business row values used to detect changes
+          to pickup/dropoff timestamps, passenger count, distance, fare, and TLC
+          location identifiers.
+        tests:
+          - not_null
+
+      - name: tpep_pickup_datetime
+        description: >
+          Timestamp when the taxi meter was engaged. Rows with invalid or null
+          pickup timestamps are filtered out before this model is materialized.
+        tests:
+          - not_null
+
+      - name: tpep_dropoff_datetime
+        description: >
+          Timestamp when the taxi meter was disengaged. Rows with invalid or
+          null dropoff timestamps are filtered out before this model is
+          materialized.
+        tests:
+          - not_null
+
+      - name: passenger_count
+        description: >
+          Number of passengers reported by the driver or source system. Null
+          values and values outside the accepted TLC range of 1 through 6 are
+          standardized to 1 to support passenger-based aggregations.
+
+      - name: trip_distance
+        description: >
+          Trip distance in miles as reported by the taximeter. Negative distance
+          values and extreme distances above 100 miles are filtered out by the model.
+        tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                max_value: 100
+
+      - name: fare_amount
+        description: >
+          Metered fare amount in USD. Business rules allow only fares from 0 to
+          500 inclusive in the silver model.
+        tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                max_value: 500
+
+      - name: tip_amount
+        description: >
+          Tip amount in USD. Null tips are standardized to 0.0, while negative
+          and extreme tip values are filtered out by the model.
+        tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                max_value: 500
+
+      - name: PULocationID
+        description: >
+          TLC taxi zone identifier for the pickup location. This field must be
+          present for every silver trip record.
+        tests:
+          - not_null
+
+      - name: DOLocationID
+        description: >
+          TLC taxi zone identifier for the dropoff location. This field must be
+          present for every silver trip record.
+        tests:
+          - not_null
+
+      - name: trip_duration_minutes
+        description: >
+          Trip duration in minutes, computed as the difference between dropoff
+          and pickup timestamps. Business rules retain only trips from 1 to 300
+          minutes inclusive.
+        tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 1
+                max_value: 300
+
+      - name: trip_date
+        description: >
+          Date derived from tpep_pickup_datetime. This column is intended for
+          partitioning, date filtering, and daily aggregations. The silver
+          model keeps only records from the loaded 2022-2023 TLC source window.
+        tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: "date '2022-01-01'"
+                max_value: "date '2023-12-31'"
+
+      - name: _ingested_at
+        description: >
+          Timestamp when the record was loaded into the bronze lakehouse table.
+          Incremental runs use this field to pick up newly ingested and late
+          arriving records.
+
+      - name: _source_file
+        description: >
+          Name of the source parquet file from which the bronze record was
+          loaded. It is part of the silver surrogate key.
+
+      - name: _source_row_number
+        description: >
+          One-based row ordinal assigned while reading each source parquet file
+          into bronze. It disambiguates exact duplicate business rows from the
+          same file.
+
+      - name: _batch_id
+        description: >
+          Ingestion batch identifier assigned during bronze loading. This helps
+          trace silver rows back to the source ingest run.

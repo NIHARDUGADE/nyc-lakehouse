@@ -1,0 +1,116 @@
+{
+  "expectations": [
+    {
+      "description": "Each monthly batch must contain more than 500k trips.",
+      "id": "7c4d26d7-48a0-469c-aa93-92bc83832975",
+      "kwargs": {
+        "min_value": 500000,
+        "strict_min": true
+      },
+      "meta": {},
+      "severity": "critical",
+      "type": "expect_table_row_count_to_be_between"
+    },
+    {
+      "description": "The 99th percentile fare must be less than 300 USD.",
+      "id": "d64bfea8-484e-45aa-817d-5f2b703f4e92",
+      "kwargs": {
+        "column": "fare_amount",
+        "quantile_ranges": {
+          "quantiles": [
+            0.99
+          ],
+          "value_ranges": [
+            [
+              null,
+              299.999999
+            ]
+          ]
+        }
+      },
+      "meta": {},
+      "severity": "critical",
+      "type": "expect_column_quantile_values_to_be_between"
+    },
+    {
+      "description": "Tip amount must stay within the silver operational range.",
+      "id": "57a86784-5b3a-4d39-8195-f825afe2561d",
+      "kwargs": {
+        "column": "tip_amount",
+        "max_value": 500.0,
+        "min_value": 0.0
+      },
+      "meta": {},
+      "severity": "critical",
+      "type": "expect_column_values_to_be_between"
+    },
+    {
+      "description": "Trip distance must stay within the silver operational range.",
+      "id": "db847afd-9f1c-40f9-b5bf-d1f59ec0aacb",
+      "kwargs": {
+        "column": "trip_distance",
+        "max_value": 100.0,
+        "min_value": 0.0
+      },
+      "meta": {},
+      "severity": "critical",
+      "type": "expect_column_values_to_be_between"
+    },
+    {
+      "description": "Pickup location IDs must not be null.",
+      "id": "5d56a95d-efab-45a2-a189-2a3c8785c84c",
+      "kwargs": {
+        "column": "PULocationID"
+      },
+      "meta": {},
+      "severity": "critical",
+      "type": "expect_column_values_to_not_be_null"
+    },
+    {
+      "description": "Dropoff location IDs must not be null.",
+      "id": "aae1214c-0230-4fd2-99c9-e0eafbfa804a",
+      "kwargs": {
+        "column": "DOLocationID"
+      },
+      "meta": {},
+      "severity": "critical",
+      "type": "expect_column_values_to_not_be_null"
+    },
+    {
+      "description": "Mean trip duration should stay between 8 and 25 minutes.",
+      "id": "a4dd36b7-32ce-4da5-bb74-f3d91b35034d",
+      "kwargs": {
+        "column": "trip_duration_minutes",
+        "max_value": 25.0,
+        "min_value": 8.0
+      },
+      "meta": {},
+      "severity": "critical",
+      "type": "expect_column_mean_to_be_between"
+    },
+    {
+      "description": "Passenger count must be one of the standard TLC passenger values.",
+      "id": "b6a9698f-0424-4a54-b6bc-d0cb7d3be5f8",
+      "kwargs": {
+        "column": "passenger_count",
+        "value_set": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ]
+      },
+      "meta": {},
+      "severity": "critical",
+      "type": "expect_column_values_to_be_in_set"
+    }
+  ],
+  "id": "dcb50685-06e9-4ed4-84ce-a6e99fdaa0b4",
+  "meta": {
+    "great_expectations_version": "1.17.2"
+  },
+  "name": "silver_stg_yellow_trips_suite",
+  "notes": "Monthly data quality checks for the silver stg_yellow_trips model. The row-count expectation is evaluated per monthly batch."
+}

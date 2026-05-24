@@ -1,0 +1,55 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.python-version
+.venv/
+.venv*/
+venv/
+env/
+.env
+.env.*
+!.env.example
+build/
+dist/
+*.egg-info/
+
+# Test and type-check artifacts
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Jupyter and editor state
+.ipynb_checkpoints/
+.vscode/
+.idea/
+
+# dbt
+dbt_project/target/
+dbt_project/dbt_packages/
+dbt_project/logs/
+dbt_project/package-lock.yml
+dbt_project/profiles.yml
+dbt_project/.user.yml
+logs/dbt.log
+datacontract-results.json
+observability/reports/
+streamlit_logs/
+serving/*.log
+observability/gx/expectations/.ge_store_backend_id
+
+# DuckDB and local lakehouse data
+*.duckdb
+*.duckdb.wal
+*.duckdb.tmp
+*.db
+*.db.wal
+warehouse/
+data/
+
+# Local OS files
+.DS_Store
+Thumbs.db

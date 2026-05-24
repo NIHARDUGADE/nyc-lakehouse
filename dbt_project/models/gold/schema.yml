@@ -1,0 +1,151 @@
+version: 2
+
+models:
+  - name: fct_daily_revenue
+    description: Daily fare and revenue metrics grouped by pickup TLC zone.
+    columns:
+      - name: daily_revenue_key
+        description: Deterministic surrogate key for trip_date and pickup_zone_id.
+        tests:
+          - not_null
+          - unique
+      - name: trip_date
+        description: Pickup date used as the daily revenue grain.
+        tests:
+          - not_null
+      - name: pickup_zone_id
+        description: TLC pickup zone identifier for the revenue aggregate.
+        tests:
+          - not_null
+      - name: trip_count
+        description: Number of valid silver trips for the date and pickup zone.
+        tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+      - name: total_fare_amount
+        description: Sum of metered fare amounts in USD.
+        tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+      - name: total_revenue_amount
+        description: Sum of fare plus tip amounts in USD.
+        tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+      - name: average_fare_amount
+        description: Average metered fare amount in USD.
+        tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                max_value: 500
+      - name: total_tip_amount
+        description: Sum of tip amounts in USD for the date and pickup zone.
+        tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+      - name: tip_percentage
+        description: Tip amount as a percentage of fare amount.
+        tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+      - name: _dbt_inserted_at
+        description: Timestamp when dbt produced this gold row.
+      - name: _dbt_updated_at
+        description: Timestamp when dbt last updated this gold row.
+      - name: _dbt_run_id
+        description: dbt invocation identifier that produced this row.
+
+  - name: fct_zone_demand
+    description: Hourly pickup demand by TLC zone with a 7-day rolling average.
+    columns:
+      - name: zone_demand_key
+        description: Deterministic surrogate key for pickup_hour and pickup_zone_id.
+        tests:
+          - not_null
+          - unique
+      - name: pickup_hour
+        description: Pickup timestamp truncated to the hour.
+        tests:
+          - not_null
+      - name: trip_date
+        description: Pickup date derived from pickup_hour.
+        tests:
+          - not_null
+      - name: pickup_zone_id
+        description: TLC pickup zone identifier for the hourly demand aggregate.
+        tests:
+          - not_null
+      - name: trip_count
+        description: Number of valid silver trips in the pickup zone and hour.
+        tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+      - name: rolling_7d_avg_trip_count
+        description: >
+          Seven-day rolling average of hourly trip_count for the pickup zone,
+          calculated with a DuckDB window range over pickup_hour.
+        tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+      - name: _dbt_inserted_at
+        description: Timestamp when dbt produced this gold row.
+      - name: _dbt_updated_at
+        description: Timestamp when dbt last updated this gold row.
+      - name: _dbt_run_id
+        description: dbt invocation identifier that produced this row.
+
+  - name: fct_weather_impact
+    description: Daily weather and trip demand facts for weather impact analysis.
+    columns:
+      - name: weather_impact_key
+        description: Deterministic surrogate key for trip_date.
+        tests:
+          - not_null
+          - unique
+      - name: trip_date
+        description: Date used to join trip demand to daily weather metrics.
+        tests:
+          - not_null
+      - name: trip_count
+        description: Total daily trip demand from the silver Yellow Taxi model.
+        tests:
+          - not_null
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+      - name: active_pickup_zones
+        description: Count of distinct pickup zones active on the trip date.
+        tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+      - name: average_fare_amount
+        description: Average fare amount for valid trips on the trip date.
+      - name: average_temperature_f
+        description: Average observed daily temperature in Fahrenheit.
+      - name: total_rain_inches
+        description: Total daily rainfall in inches.
+        tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+      - name: temperature_trip_demand_correlation
+        description: Correlation between daily average temperature and trip count.
+      - name: rain_trip_demand_correlation
+        description: Correlation between daily rainfall and trip count.
+      - name: _dbt_inserted_at
+        description: Timestamp when dbt produced this gold row.
+      - name: _dbt_updated_at
+        description: Timestamp when dbt last updated this gold row.
+      - name: _dbt_run_id
+        description: dbt invocation identifier that produced this row.

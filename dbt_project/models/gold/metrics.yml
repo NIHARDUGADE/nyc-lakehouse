@@ -1,0 +1,124 @@
+version: 2
+
+models:
+  - name: metricflow_time_spine
+    description: Daily time spine required by MetricFlow for daily metric joins.
+    time_spine:
+      standard_granularity_column: date_day
+    columns:
+      - name: date_day
+        granularity: day
+        description: Contiguous daily date used as the MetricFlow daily time spine.
+
+  - name: metricflow_time_spine_hourly
+    description: Hourly time spine used by MetricFlow for hourly demand metrics.
+    time_spine:
+      standard_granularity_column: date_hour
+    columns:
+      - name: date_hour
+        granularity: hour
+        description: Contiguous hourly timestamp used as the MetricFlow hourly time spine.
+
+semantic_models:
+  - name: yellow_trips
+    description: >
+      Semantic model for Yellow Taxi trip facts. It exposes revenue, duration,
+      and demand measures with zone and date entities for cross-model joins and
+      dimensional slicing.
+    model: ref('stg_yellow_trips')
+    defaults:
+      agg_time_dimension: trip_date
+
+    entities:
+      - name: trip
+        type: primary
+        expr: yellow_trip_surrogate_key
+        description: Unique trip record at the silver model grain.
+
+      - name: zone
+        type: foreign
+        expr: PULocationID
+        description: Pickup TLC zone entity used to join or slice by zone.
+
+      - name: date
+        type: foreign
+        expr: trip_date
+        description: Trip service date entity used to join to calendar models.
+
+    dimensions:
+      - name: trip_date
+        type: time
+        expr: trip_date
+        description: Daily pickup date used as the default metric time dimension.
+        type_params:
+          time_granularity: day
+
+      - name: pickup_hour
+        type: time
+        expr: date_trunc('hour', tpep_pickup_datetime)
+        description: Hourly pickup timestamp used for hourly demand metrics.
+        type_params:
+          time_granularity: hour
+
+      - name: pickup_zone
+        type: categorical
+        expr: PULocationID
+        label: Zone
+        description: Pickup TLC zone identifier for slicing trip metrics.
+
+    measures:
+      - name: fare_amount_sum
+        label: Fare Amount Sum
+        description: Sum of metered fare amounts in USD.
+        expr: fare_amount
+        agg: sum
+
+      - name: total_revenue_amount_sum
+        label: Total Revenue Amount Sum
+        description: Sum of metered fare plus tip amounts in USD.
+        expr: fare_amount + tip_amount
+        agg: sum
+
+      - name: trip_duration_minutes_avg
+        label: Average Trip Duration Minutes
+        description: Average validated trip duration in minutes.
+        expr: trip_duration_minutes
+        agg: average
+
+      - name: trip_count
+        label: Trip Count
+        description: Count of validated silver Yellow Taxi trip records.
+        expr: yellow_trip_surrogate_key
+        agg: count
+
+      - name: trip_count_hourly
+        label: Hourly Trip Count
+        description: Count of validated silver Yellow Taxi trips aggregated by pickup hour.
+        expr: yellow_trip_surrogate_key
+        agg: count
+        agg_time_dimension: pickup_hour
+
+metrics:
+  - name: total_revenue
+    label: Total Revenue
+    description: Daily fare-plus-tip revenue, sliceable by pickup zone.
+    type: simple
+    type_params:
+      measure: total_revenue_amount_sum
+    time_granularity: day
+
+  - name: avg_trip_duration
+    label: Average Trip Duration
+    description: Daily average trip duration in minutes.
+    type: simple
+    type_params:
+      measure: trip_duration_minutes_avg
+    time_granularity: day
+
+  - name: demand_index
+    label: Demand Index
+    description: Hourly trip count by pickup zone.
+    type: simple
+    type_params:
+      measure: trip_count_hourly
+    time_granularity: hour

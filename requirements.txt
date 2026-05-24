@@ -1,0 +1,23 @@
+# Runtime dependencies for Python 3.11 lakehouse development.
+# Version ranges pin the current compatible major line while allowing patch/minor fixes.
+
+duckdb>=1.5,<2.0
+deltalake>=1.6,<2.0
+
+# Keep dbt core and the DuckDB adapter on the same supported minor line.
+dbt-core>=1.10,<1.11
+dbt-duckdb>=1.10,<1.11
+
+great-expectations>=1.17,<2.0
+prefect>=3.7,<4.0
+openlineage-python>=1.47,<2.0
+datacontract-cli>=0.12,<0.13
+
+httpx>=0.28,<1.0
+pandas>=3.0,<4.0
+pyarrow>=24.0,<25.0
+streamlit>=1.57,<2.0
+plotly>=6.0,<7.0
+geopandas>=1.0,<2.0
+shapely>=2.0,<3.0
+rich>=15.0,<16.0

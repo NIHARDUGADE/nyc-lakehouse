@@ -1,0 +1,22 @@
+version: 2
+
+sources:
+  - name: raw
+    schema: "{{ var('raw_schema', 'raw') }}"
+    description: Raw landing schema populated by ingestion jobs.
+    tables:
+      - name: trips
+        description: Raw NYC taxi trip records.
+        columns:
+          - name: pickup_datetime
+            tests:
+              - not_null
+          - name: dropoff_datetime
+            tests:
+              - not_null
+          - name: trip_distance
+            tests:
+              - not_null
+          - name: total_amount
+            tests:
+              - not_null

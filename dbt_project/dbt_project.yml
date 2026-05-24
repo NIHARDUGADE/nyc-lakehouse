@@ -1,0 +1,32 @@
+name: nyc_lakehouse
+version: "1.0.0"
+config-version: 2
+profile: nyc_lakehouse
+
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+clean-targets:
+  - target
+  - dbt_packages
+
+vars:
+  raw_schema: raw
+
+models:
+  nyc_lakehouse:
+    +materialized: view
+    staging:
+      +schema: staging
+    silver:
+      +schema: silver
+    gold:
+      +schema: gold
+      +materialized: table
+    marts:
+      +schema: marts
+      +materialized: table

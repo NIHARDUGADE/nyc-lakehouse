@@ -1,0 +1,7 @@
+nyc_lakehouse:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: "{{ env_var('DUCKDB_PATH', 'warehouse/nyc_lakehouse.duckdb') }}"
+      threads: 4

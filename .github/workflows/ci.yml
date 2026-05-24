@@ -1,0 +1,182 @@
+name: CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  lakehouse-ci:
+    name: Lakehouse CI
+    runs-on: ubuntu-latest
+
+    env:
+      PYTHON_VERSION: "3.11"
+      SAMPLE_YEAR: "2022"
+      SAMPLE_MONTH: "01"
+      SAMPLE_FILE: "yellow_tripdata_2022-01.parquet"
+      SAMPLE_URL: "https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_2022-01.parquet"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Configure dbt profile
+        run: |
+          mkdir -p data/lake/.duckdb_extensions
+          cat > dbt_project/profiles.yml <<'YAML'
+          nyc_lakehouse:
+            target: dev
+            outputs:
+              dev:
+                type: duckdb
+                path: ../data/lake/warehouse.duckdb
+                schema: silver
+                threads: 4
+                extensions:
+                  - delta
+                settings:
+                  extension_directory: ../data/lake/.duckdb_extensions
+          YAML
+
+      - name: Download 1-month TLC sample
+        run: |
+          mkdir -p "data/raw/yellow/${SAMPLE_YEAR}"
+          curl --fail --location --retry 3 --retry-delay 10 \
+            --output "data/raw/yellow/${SAMPLE_YEAR}/${SAMPLE_FILE}" \
+            "${SAMPLE_URL}"
+          ls -lh "data/raw/yellow/${SAMPLE_YEAR}/${SAMPLE_FILE}"
+
+      - name: Ingest bronze sample
+        run: |
+          python ingestion/ingest_bronze.py \
+            --source-root data/raw/yellow \
+            --table-path data/lake/bronze/yellow_trips
+
+      - name: Prepare dbt Delta path
+        run: |
+          mkdir -p "${GITHUB_WORKSPACE}/../data"
+          rm -rf "${GITHUB_WORKSPACE}/../data"
+          ln -s "${GITHUB_WORKSPACE}/data" "${GITHUB_WORKSPACE}/../data"
+          ls -la "${GITHUB_WORKSPACE}/.."
+
+      - name: Install dbt packages
+        working-directory: dbt_project
+        run: dbt deps
+
+      - name: Run dbt models on sample
+        working-directory: dbt_project
+        run: |
+          dbt seed --select stg_weather --profiles-dir .
+          dbt run --select silver.* gold.* --profiles-dir .
+
+      - name: Run dbt tests on sample
+        id: dbt-test
+        working-directory: dbt_project
+        run: |
+          set +e
+          dbt test --select silver.* gold.* --profiles-dir .
+          echo "DBT_TEST_EXIT_CODE=$?" >> "$GITHUB_ENV"
+          exit 0
+
+      - name: Build dbt test summary
+        if: always()
+        run: |
+          python - <<'PY'
+          import json
+          from collections import Counter
+          from pathlib import Path
+
+          results_path = Path("dbt_project/target/run_results.json")
+          output_path = Path("dbt_test_summary.md")
+
+          if not results_path.exists():
+              output_path.write_text(
+                  "## dbt Test Results\n\nNo `run_results.json` file was produced.\n",
+                  encoding="utf-8",
+              )
+              raise SystemExit(0)
+
+          data = json.loads(results_path.read_text(encoding="utf-8"))
+          results = [
+              result for result in data.get("results", [])
+              if result.get("unique_id", "").startswith("test.")
+          ]
+          counts = Counter(result.get("status", "unknown") for result in results)
+          elapsed = sum(float(result.get("execution_time") or 0) for result in results)
+
+          lines = [
+              "## dbt Test Results",
+              "",
+              f"- Total tests: {len(results)}",
+              f"- Passed: {counts.get('pass', 0)}",
+              f"- Failed: {counts.get('fail', 0)}",
+              f"- Warned: {counts.get('warn', 0)}",
+              f"- Errored: {counts.get('error', 0)}",
+              f"- Skipped: {counts.get('skipped', 0)}",
+              f"- Total execution time: {elapsed:.2f}s",
+              "",
+              "| Test | Status | Time (s) |",
+              "| --- | --- | ---: |",
+          ]
+
+          for result in sorted(results, key=lambda item: item.get("unique_id", "")):
+              unique_id = result.get("unique_id", "")
+              test_name = unique_id.split(".")[-1]
+              status = result.get("status", "unknown")
+              execution_time = float(result.get("execution_time") or 0)
+              lines.append(f"| `{test_name}` | `{status}` | {execution_time:.2f} |")
+
+          output_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+          PY
+
+      - name: Run Great Expectations suite
+        run: |
+          set +e
+          python observability/ge_suite.py --year "${SAMPLE_YEAR}" --month "${SAMPLE_MONTH#0}"
+          echo "GE_EXIT_CODE=$?" >> "$GITHUB_ENV"
+          exit 0
+
+      - name: Comment dbt test summary on PR
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const summary = fs.existsSync('dbt_test_summary.md')
+              ? fs.readFileSync('dbt_test_summary.md', 'utf8')
+              : '## dbt Test Results\n\nNo dbt test summary was generated.\n';
+
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: summary,
+            });
+
+      - name: Fail on dbt or quality failures
+        if: always()
+        run: |
+          if [ "${DBT_TEST_EXIT_CODE:-1}" != "0" ]; then
+            echo "dbt tests failed with exit code ${DBT_TEST_EXIT_CODE}."
+            exit 1
+          fi
+
+          if [ "${GE_EXIT_CODE:-1}" != "0" ]; then
+            echo "Great Expectations failed with exit code ${GE_EXIT_CODE}."
+            exit 1
+          fi

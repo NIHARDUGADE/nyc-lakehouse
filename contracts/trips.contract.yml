@@ -1,0 +1,41 @@
+version: 1
+name: raw_trips
+owner: data-engineering
+description: Contract for raw NYC taxi trip records loaded into the lakehouse.
+
+source:
+  system: file_landing
+  format: parquet
+  table: raw.trips
+
+fields:
+  - name: pickup_datetime
+    type: timestamp
+    required: true
+  - name: dropoff_datetime
+    type: timestamp
+    required: true
+  - name: passenger_count
+    type: integer
+    required: false
+    checks:
+      min: 0
+  - name: trip_distance
+    type: double
+    required: true
+    checks:
+      min: 0
+  - name: fare_amount
+    type: double
+    required: true
+  - name: total_amount
+    type: double
+    required: true
+
+quality:
+  freshness:
+    max_lag_hours: 24
+  expectations:
+    - pickup_datetime <= dropoff_datetime
+    - trip_distance >= 0
+    - total_amount is not null

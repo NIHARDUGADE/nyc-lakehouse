@@ -1,0 +1,77 @@
+dataContractSpecification: "1.2.1"
+id: yellow-trips-bronze
+info:
+  title: Yellow Trips Bronze
+  version: "1.0.0"
+  owner: data-engineering-team
+  status: active
+  description: Bronze Delta Lake table for NYC Yellow Taxi trip records.
+
+servers:
+  local:
+    type: local
+    environment: dev
+    path: data/lake/bronze/yellow_trips
+    format: delta
+
+models:
+  yellow_trips_bronze:
+    type: table
+    description: Raw bronze-layer Yellow Taxi trips with ingestion metadata.
+    additionalFields: true
+    fields:
+      tpep_pickup_datetime:
+        type: timestamp_ntz
+        required: true
+        description: Taxi trip pickup timestamp.
+      fare_amount:
+        type: double
+        description: Metered fare amount in USD.
+      tip_amount:
+        type: double
+        description: Tip amount in USD as provided by the source trip record.
+      PULocationID:
+        type: integer
+        required: true
+        minimum: 1
+        maximum: 265
+        description: TLC pickup taxi zone identifier.
+      trip_distance:
+        type: double
+        minimum: 0
+        description: Trip distance in miles.
+    quality:
+      - type: sql
+        description: Every ingestion batch must contain at least one row.
+        query: |
+          select min(batch_row_count) as min_batch_row_count
+          from (
+            select _batch_id, count(*) as batch_row_count
+            from yellow_trips_bronze
+            group by _batch_id
+          )
+        mustBeGreaterThan: 0
+      - type: sql
+        description: Less than 1% of raw fares should be outside the expected operational range.
+        query: |
+          select
+            100.0
+            * count(*) filter (where fare_amount < 0 or fare_amount > 500)
+            / count(*) as invalid_fare_percentage
+          from yellow_trips_bronze
+        mustBeLessThan: 1
+      - type: sql
+        description: Less than 1% of raw tips should be outside the expected operational range.
+        query: |
+          select
+            100.0
+            * count(*) filter (where tip_amount is not null and (tip_amount < 0 or tip_amount > 500))
+            / count(*) as invalid_tip_percentage
+          from yellow_trips_bronze
+        mustBeLessThan: 1
+
+servicelevels:
+  freshness:
+    description: The bronze table must be updated within 24 hours.
+    threshold: 24h
+    timestampField: yellow_trips_bronze._ingested_at
