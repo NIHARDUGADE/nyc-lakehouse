@@ -2,7 +2,7 @@
 
 Production-grade local lakehouse pipeline for NYC TLC Yellow Taxi data using Delta Lake, DuckDB, dbt, Prefect, Great Expectations, and CI-tested analytics engineering.
 
-[![CI](https://github.com/dugadenihar80/nyc-lakehouse/actions/workflows/ci.yml/badge.svg)](https://github.com/dugadenihar80/nyc-lakehouse/actions/workflows/ci.yml)
+[![CI](https://github.com/NIHARDUGADE/nyc-lakehouse/actions/workflows/ci.yml/badge.svg)](https://github.com/NIHARDUGADE/nyc-lakehouse/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
 ![dbt](https://img.shields.io/badge/dbt-1.10-FF694B?logo=dbt&logoColor=white)
 ![DuckDB](https://img.shields.io/badge/DuckDB-1.5+-FFF000?logo=duckdb&logoColor=black)
@@ -123,7 +123,7 @@ make help
 These are the manual PowerShell commands in order. The first full TLC download is network-bound; reruns are the five-minute path because `--skip-existing` reuses cached files.
 
 ```powershell
-git clone https://github.com/dugadenihar80/nyc-lakehouse.git
+git clone https://github.com/NIHARDUGADE/nyc-lakehouse.git
 cd nyc-lakehouse
 
 py -3.11 -m venv .venv
