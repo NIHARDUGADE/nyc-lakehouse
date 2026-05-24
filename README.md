@@ -307,6 +307,6 @@ This project is my attempt to demonstrate that.
 
 ---
 
-*Built by **[Your Name]** · [LinkedIn](https://linkedin.com/in/yourprofile) · [GitHub](https://github.com/yourusername)*
+*Built by **[Nihar Dugade]** · [LinkedIn](https://www.linkedin.com/in/nihar-dugade/) · [GitHub]((https://github.com/NIHARDUGADE))*
 
 *All data is publicly available from the NYC Taxi and Limousine Commission open data portal.*
